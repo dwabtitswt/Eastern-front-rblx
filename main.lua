@@ -1,5 +1,5 @@
 
--- Visual Aid - head aim + ammo counter + unified red-dot cursor
+-- esp - head aim + unified red-dot cursor
 local scriptStartTime = os.clock()
 
 local Players = game:GetService("Players")
@@ -863,7 +863,7 @@ title.TextSize = 22
 title.TextColor3 = Color3.fromRGB(255, 130, 255)
 title.TextStrokeTransparency = 0
 title.TextStrokeColor3 = Color3.new(0, 0, 0)
-title.Text = "Visual Aid"
+title.Text = "retard"
 title.TextXAlignment = Enum.TextXAlignment.Left
 title.ZIndex = 2
 title.Parent = panel
@@ -1408,7 +1408,7 @@ local function fullyRemove()
     crosshairGui:Destroy()
     ammoGui:Destroy()
 
-    print("[Visual Aid] Fully removed.")
+    print("[retard] Fully removed.")
 end
 
 local function safeUnstick()
@@ -1461,4 +1461,4 @@ setBrightness(state.BrightnessOn)
 applyStateToAll()
 
 -- CHANGE 5: Startup confirmation with actual elapsed load time
-print("[Visual Aid] Loaded in " .. string.format("%.2f", os.clock() - scriptStartTime) .. "s")
+print("[retard] Loaded in " .. string.format("%.2f", os.clock() - scriptStartTime) .. "s")
