@@ -1,14 +1,32 @@
-
--- esp - head aim + unified red-dot cursor
-local scriptStartTime = os.clock()
-
+-- Visual Aid with dropdown HUD (fixed dropdowns)
 local Players = game:GetService("Players")
-local UserInputService = game:GetService("UserInputService")
+local UIS = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
-local GuiService = game:GetService("GuiService")
 local Lighting = game:GetService("Lighting")
+local TweenService = game:GetService("TweenService")
 local Camera = workspace.CurrentCamera
-local LocalPlayer = Players.LocalPlayer
+local player = Players.LocalPlayer
+
+
+local MENU_NAME = "adm hub"
+
+
+local NAMES = {
+    SectionAim    = "AIM ASSIST",
+    SectionVisual = "esp",
+    SectionWorld  = "WORLD",
+    AimAssist     = "Aim assist",
+    AimForHead    = "Aim for head",
+    Strength      = "STRENGTH",
+    Highlight     = "Highlight outline",
+    NameTag       = "Name + distance",
+    FeetMarker    = "Feet marker",
+    Crosshair     = "Red dot crosshair",
+    Fog           = "Remove fog",
+    Brightness    = "Brighter world",
+    Hint          = "Home toggle · Delete eject · Insert unstick",
+}
+-- ═══════════════════════════════════════════════════════════
 
 -- ============ CONFIG ============
 local CONFIG = {
@@ -18,11 +36,9 @@ local CONFIG = {
     BillboardSize         = 24,
     MaxDistance           = 500,
     TracerColor           = Color3.fromRGB(255, 80, 80),
-
     CrosshairEnabled      = true,
     DotSize               = 3,
     DotColor              = Color3.fromRGB(255, 80, 80),
-
     AimAssistEnabled      = true,
     AimAssistRange        = 200,
     AimAssistFOV          = 12,
@@ -33,10 +49,8 @@ local CONFIG = {
     AimAssistPrediction   = 0.12,
     RequireLineOfSight    = true,
     AimForHead            = true,
-
     IgnoreTeammates       = true,
     IgnoreSameTeamName    = true,
-
     RemoveFog             = true,
     BrightnessEnabled     = true,
     AmbientValue          = 0.55,
@@ -44,17 +58,15 @@ local CONFIG = {
     ExposureCompensation  = 0.35,
     EnvironmentDiffuseScale = 0.7,
     EnvironmentSpecularScale = 0.7,
-
-    ShowAmmoCounter       = true,
-    AmmoLabelPos          = UDim2.new(1, -220, 1, -160),
-    AmmoLabelSize         = UDim2.new(0, 200, 0, 60),
-    AmmoLabelFontSize     = 42,
-
     MENU_KEY              = Enum.KeyCode.Home,
     REMOVE_KEY            = Enum.KeyCode.Delete,
     UNSTICK_KEY           = Enum.KeyCode.Insert,
 }
--- =================================
+
+local INK = Color3.fromRGB(248, 250, 252)
+local MUTED = Color3.fromRGB(151, 160, 174)
+local ACCENT = Color3.fromRGB(245, 158, 11)
+local MONO = Enum.Font.RobotoMono
 
 local state = {
     Enabled = true, EnableHighlight = true, EnableBillboard = true, EnableTracer = true,
@@ -64,114 +76,70 @@ local state = {
 local tracking = {}
 local connections = {}
 local removed = false
+local function track(conn) table.insert(connections, conn); return conn end
 
-local function track(conn)
-    table.insert(connections, conn)
-    return conn
-end
-
--- ============ TEAM ============
-local function isTeammate(player)
+-- ============ HELPERS ============
+local function isTeammate(p)
     if not CONFIG.IgnoreTeammates then return false end
-    if player == LocalPlayer then return true end
-    if LocalPlayer.Team and player.Team and LocalPlayer.Team == player.Team then return true end
-
+    if p == player then return true end
+    if player.Team and p.Team and player.Team == p.Team then return true end
     if CONFIG.IgnoreSameTeamName then
-        local mt = LocalPlayer.Team and LocalPlayer.Team.Name
-        local tt = player.Team and player.Team.Name
+        local mt = player.Team and player.Team.Name
+        local tt = p.Team and p.Team.Name
         if mt and tt and mt ~= "" and mt == tt then return true end
     end
-
     return false
 end
-
-local function getColorFor(player)
-    if isTeammate(player) then return CONFIG.TeammateColor end
+local function getColorFor(p)
+    if isTeammate(p) then return CONFIG.TeammateColor end
     return CONFIG.HighlightColor
 end
-
--- ============ STRENGTH NAMES ============
-local function getStrengthName(value)
-    if value < 0.25 then return "Soft"
-    elseif value < 0.45 then return "Medium"
-    elseif value < 0.65 then return "Strong"
-    else return "Hard"
+local function getStrengthName(v)
+    if v < 0.25 then return "SOFT"
+    elseif v < 0.45 then return "MED"
+    elseif v < 0.65 then return "STRONG"
+    else return "SNAP"
     end
 end
 
 -- ============ FOG ============
-local savedFog = {
-    FogEnd = Lighting.FogEnd,
-    FogStart = Lighting.FogStart,
-    FogColor = Lighting.FogColor
-}
-
+local savedFog = { FogEnd = Lighting.FogEnd, FogStart = Lighting.FogStart, FogColor = Lighting.FogColor }
 local existingAtmosphere = Lighting:FindFirstChildOfClass("Atmosphere")
-
 if existingAtmosphere then
-    savedFog.Atmosphere = {
-        Density = existingAtmosphere.Density,
-        Haze = existingAtmosphere.Haze,
-        Glare = existingAtmosphere.Glare
-    }
+    savedFog.Atmosphere = { Density = existingAtmosphere.Density, Haze = existingAtmosphere.Haze, Glare = existingAtmosphere.Glare }
 end
-
 local function setFogRemoved(remove)
     if remove then
-        Lighting.FogEnd = 100000
-        Lighting.FogStart = 100000
-
+        Lighting.FogEnd = 100000; Lighting.FogStart = 100000
         local atm = Lighting:FindFirstChildOfClass("Atmosphere")
-        if atm then
-            atm.Density = 0
-            atm.Haze = 0
-            atm.Glare = 0
-        end
+        if atm then atm.Density = 0; atm.Haze = 0; atm.Glare = 0 end
     else
-        Lighting.FogEnd = savedFog.FogEnd
-        Lighting.FogStart = savedFog.FogStart
-        Lighting.FogColor = savedFog.FogColor
-
+        Lighting.FogEnd = savedFog.FogEnd; Lighting.FogStart = savedFog.FogStart; Lighting.FogColor = savedFog.FogColor
         local atm = Lighting:FindFirstChildOfClass("Atmosphere")
         if atm and savedFog.Atmosphere then
-            atm.Density = savedFog.Atmosphere.Density
-            atm.Haze = savedFog.Atmosphere.Haze
-            atm.Glare = savedFog.Atmosphere.Glare
+            atm.Density = savedFog.Atmosphere.Density; atm.Haze = savedFog.Atmosphere.Haze; atm.Glare = savedFog.Atmosphere.Glare
         end
     end
 end
-
 task.spawn(function()
     while not removed do
         if state.FogRemoved then
-            if Lighting.FogEnd < 90000 then
-                Lighting.FogEnd = 100000
-                Lighting.FogStart = 100000
-            end
-
+            if Lighting.FogEnd < 90000 then Lighting.FogEnd = 100000; Lighting.FogStart = 100000 end
             local atm = Lighting:FindFirstChildOfClass("Atmosphere")
-            if atm and atm.Density > 0.01 then
-                atm.Density = 0
-                atm.Haze = 0
-                atm.Glare = 0
-            end
+            if atm and atm.Density > 0.01 then atm.Density = 0; atm.Haze = 0; atm.Glare = 0 end
         end
-
         task.wait(1)
     end
 end)
 
 -- ============ BRIGHTNESS ============
 local savedLighting = {
-    Ambient = Lighting.Ambient,
-    OutdoorAmbient = Lighting.OutdoorAmbient,
-    ExposureCompensation = Lighting.ExposureCompensation,
-    Brightness = Lighting.Brightness,
+    Ambient = Lighting.Ambient, OutdoorAmbient = Lighting.OutdoorAmbient,
+    ExposureCompensation = Lighting.ExposureCompensation, Brightness = Lighting.Brightness,
     EnvironmentDiffuseScale = Lighting.EnvironmentDiffuseScale,
     EnvironmentSpecularScale = Lighting.EnvironmentSpecularScale,
     ClockTime = Lighting.ClockTime,
 }
-
 local function setBrightness(on)
     if on then
         Lighting.Ambient = Color3.new(CONFIG.AmbientValue, CONFIG.AmbientValue, CONFIG.AmbientValue)
@@ -179,32 +147,25 @@ local function setBrightness(on)
         Lighting.ExposureCompensation = CONFIG.ExposureCompensation
         Lighting.EnvironmentDiffuseScale = CONFIG.EnvironmentDiffuseScale
         Lighting.EnvironmentSpecularScale = CONFIG.EnvironmentSpecularScale
-
-        if Lighting.ClockTime < 6 or Lighting.ClockTime > 20 then
-            Lighting.ClockTime = 12
-        end
+        if Lighting.ClockTime < 6 or Lighting.ClockTime > 20 then Lighting.ClockTime = 12 end
     else
-        Lighting.Ambient = savedLighting.Ambient
-        Lighting.OutdoorAmbient = savedLighting.OutdoorAmbient
+        Lighting.Ambient = savedLighting.Ambient; Lighting.OutdoorAmbient = savedLighting.OutdoorAmbient
         Lighting.ExposureCompensation = savedLighting.ExposureCompensation
         Lighting.EnvironmentDiffuseScale = savedLighting.EnvironmentDiffuseScale
         Lighting.EnvironmentSpecularScale = savedLighting.EnvironmentSpecularScale
         Lighting.ClockTime = savedLighting.ClockTime
     end
 end
-
 task.spawn(function()
     while not removed do
         if state.BrightnessOn then
             if Lighting.Ambient.R < CONFIG.AmbientValue * 0.6 then
                 Lighting.Ambient = Color3.new(CONFIG.AmbientValue, CONFIG.AmbientValue, CONFIG.AmbientValue)
             end
-
             if Lighting.OutdoorAmbient.R < CONFIG.OutdoorAmbientValue * 0.6 then
                 Lighting.OutdoorAmbient = Color3.new(CONFIG.OutdoorAmbientValue, CONFIG.OutdoorAmbientValue, CONFIG.OutdoorAmbientValue)
             end
         end
-
         task.wait(1)
     end
 end)
@@ -212,473 +173,218 @@ end)
 -- ============ BUILDERS ============
 local function makeHighlight(character, color)
     local hl = Instance.new("Highlight")
-    hl.FillColor = color
-    hl.OutlineColor = color
-    hl.FillTransparency = CONFIG.HighlightTransparency
-    hl.OutlineTransparency = 0
+    hl.FillColor = color; hl.OutlineColor = color
+    hl.FillTransparency = CONFIG.HighlightTransparency; hl.OutlineTransparency = 0
     hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-    hl.Adornee = character
-    hl.Parent = character
+    hl.Adornee = character; hl.Parent = character
     return hl
 end
-
--- CHANGE 3: Head wait reduced from 5 seconds to 2 seconds
-local function makeBillboard(character, player, color)
+local function makeBillboard(character, p, color)
     local head = character:WaitForChild("Head", 2)
     if not head then return nil end
-
     local bb = Instance.new("BillboardGui")
     bb.Name = "VisualAidTag"
     bb.Size = UDim2.new(0, CONFIG.BillboardSize * 4, 0, CONFIG.BillboardSize * 1.4)
-    bb.StudsOffset = Vector3.new(0, 2.5, 0)
-    bb.AlwaysOnTop = true
-    bb.MaxDistance = CONFIG.MaxDistance
-    bb.Adornee = head
-    bb.Parent = head
-
-    local text = Instance.new("TextLabel")
-    text.BackgroundTransparency = 1
-    text.Size = UDim2.new(1, 0, 1, 0)
-    text.Font = Enum.Font.GothamBold
-    text.TextScaled = true
-    text.TextColor3 = color
-    text.TextStrokeTransparency = 0
-    text.TextStrokeColor3 = Color3.new(0, 0, 0)
-    text.Text = player.Name
-    text.Parent = bb
-
+    bb.StudsOffset = Vector3.new(0, 2.5, 0); bb.AlwaysOnTop = true
+    bb.MaxDistance = CONFIG.MaxDistance; bb.Adornee = head; bb.Parent = head
+    local t = Instance.new("TextLabel")
+    t.BackgroundTransparency = 1; t.Size = UDim2.new(1, 0, 1, 0)
+    t.Font = Enum.Font.GothamBold; t.TextScaled = true
+    t.TextColor3 = color; t.TextStrokeTransparency = 0; t.TextStrokeColor3 = Color3.new(0, 0, 0)
+    t.Text = p.Name; t.Parent = bb
     task.spawn(function()
         while bb.Parent and character.Parent do
             local dist = (character:GetPivot().Position - Camera.CFrame.Position).Magnitude
-            text.Text = string.format("%s\n[%d]", player.Name, math.floor(dist))
+            t.Text = string.format("%s\n[%d]", p.Name, math.floor(dist))
             task.wait(0.25)
         end
     end)
-
     return bb
 end
-
--- CHANGE 4: HumanoidRootPart wait reduced from 5 seconds to 2 seconds
 local function makeTracer(character, color)
     local hrp = character:WaitForChild("HumanoidRootPart", 2)
     if not hrp then return nil end
-
-    local billboard = Instance.new("BillboardGui")
-    billboard.Name = "VisualAidTracer"
-    billboard.Size = UDim2.new(0, 8, 0, 8)
-    billboard.AlwaysOnTop = true
-    billboard.Adornee = hrp
-    billboard.Parent = hrp
-
-    local dot2 = Instance.new("Frame")
-    dot2.Size = UDim2.new(1, 0, 1, 0)
-    dot2.BackgroundColor3 = color
-    dot2.BorderSizePixel = 0
-    dot2.BackgroundTransparency = 0.1
-
-    local corner = Instance.new("UICorner")
-    corner.CornerRadius = UDim.new(0.5, 0)
-    corner.Parent = dot2
-    dot2.Parent = billboard
-
-    return billboard
+    local bb = Instance.new("BillboardGui")
+    bb.Name = "VisualAidTracer"
+    bb.Size = UDim2.new(0, 8, 0, 8); bb.AlwaysOnTop = true
+    bb.Adornee = hrp; bb.Parent = hrp
+    local d = Instance.new("Frame")
+    d.Size = UDim2.new(1, 0, 1, 0); d.BackgroundColor3 = color
+    d.BorderSizePixel = 0; d.BackgroundTransparency = 0.1
+    local c = Instance.new("UICorner"); c.CornerRadius = UDim.new(0.5, 0); c.Parent = d
+    d.Parent = bb
+    return bb
 end
 
 -- ============ STATE APPLY ============
-local function applyStateToPlayer(player, data)
+local function applyStateToPlayer(p, data)
     if removed then return end
-
-    local character = player.Character
-    if not character or not data then return end
-
-    local color = getColorFor(player)
+    local char = p.Character
+    if not char or not data then return end
+    local color = getColorFor(p)
     local wantH = state.Enabled and state.EnableHighlight
-
-    if wantH and not data.highlight then
-        data.highlight = makeHighlight(character, color)
-    elseif not wantH and data.highlight then
-        data.highlight:Destroy()
-        data.highlight = nil
-    elseif wantH and data.highlight then
-        data.highlight.FillColor = color
-        data.highlight.OutlineColor = color
-    end
-
+    if wantH and not data.highlight then data.highlight = makeHighlight(char, color)
+    elseif not wantH and data.highlight then data.highlight:Destroy(); data.highlight = nil
+    elseif wantH and data.highlight then data.highlight.FillColor = color; data.highlight.OutlineColor = color end
     local wantB = state.Enabled and state.EnableBillboard
-
-    if wantB and not data.billboard then
-        data.billboard = makeBillboard(character, player, color)
-    elseif not wantB and data.billboard then
-        data.billboard:Destroy()
-        data.billboard = nil
+    if wantB and not data.billboard then data.billboard = makeBillboard(char, p, color)
+    elseif not wantB and data.billboard then data.billboard:Destroy(); data.billboard = nil
     elseif wantB and data.billboard then
         local lbl = data.billboard:FindFirstChildOfClass("TextLabel")
         if lbl then lbl.TextColor3 = color end
     end
-
     local wantT = state.Enabled and state.EnableTracer
-
-    if wantT and not data.tracer then
-        data.tracer = makeTracer(character, color)
-    elseif not wantT and data.tracer then
-        data.tracer:Destroy()
-        data.tracer = nil
+    if wantT and not data.tracer then data.tracer = makeTracer(char, color)
+    elseif not wantT and data.tracer then data.tracer:Destroy(); data.tracer = nil
     elseif wantT and data.tracer then
         local f = data.tracer:FindFirstChildOfClass("Frame")
         if f then f.BackgroundColor3 = color end
     end
 end
-
 local function applyStateToAll()
     if removed then return end
-    for player, data in pairs(tracking) do
-        applyStateToPlayer(player, data)
-    end
+    for p, data in pairs(tracking) do applyStateToPlayer(p, data) end
 end
 
 -- ============ PLAYER TRACKING ============
-local function setupPlayer(player)
-    if removed or player == LocalPlayer or tracking[player] then return end
-
+local function setupPlayer(p)
+    if removed or p == player or tracking[p] then return end
     local data = {}
-    tracking[player] = data
-
-    -- CHANGE 2: Character setup no longer blocks the calling thread
-    local function onCharacter(character)
+    tracking[p] = data
+    local function onCharacter(char)
         if removed then return end
-
-        if data.highlight then
-            data.highlight:Destroy()
-            data.highlight = nil
-        end
-
-        if data.billboard then
-            data.billboard:Destroy()
-            data.billboard = nil
-        end
-
-        if data.tracer then
-            data.tracer:Destroy()
-            data.tracer = nil
-        end
-
+        if data.highlight then data.highlight:Destroy(); data.highlight = nil end
+        if data.billboard then data.billboard:Destroy(); data.billboard = nil end
+        if data.tracer then data.tracer:Destroy(); data.tracer = nil end
         task.spawn(function()
-            character:WaitForChild("HumanoidRootPart", 2)
-
+            char:WaitForChild("HumanoidRootPart", 2)
             if removed then return end
-
-            applyStateToPlayer(player, data)
+            applyStateToPlayer(p, data)
         end)
     end
-
-    if player.Character then
-        onCharacter(player.Character)
-    end
-
-    track(player.CharacterAdded:Connect(onCharacter))
-
-    track(player:GetPropertyChangedSignal("Team"):Connect(function()
+    if p.Character then onCharacter(p.Character) end
+    track(p.CharacterAdded:Connect(onCharacter))
+    track(p:GetPropertyChangedSignal("Team"):Connect(function()
         if removed then return end
-        applyStateToPlayer(player, data)
+        applyStateToPlayer(p, data)
     end))
 end
-
-local function removePlayer(player)
-    local data = tracking[player]
+local function removePlayer(p)
+    local data = tracking[p]
     if not data then return end
-
     if data.highlight then data.highlight:Destroy() end
     if data.billboard then data.billboard:Destroy() end
     if data.tracer then data.tracer:Destroy() end
-
-    tracking[player] = nil
+    tracking[p] = nil
 end
-
--- CHANGE 1: Spawn the initial player loop
 task.spawn(function()
-    for _, p in ipairs(Players:GetPlayers()) do
-        setupPlayer(p)
-    end
+    for _, p in ipairs(Players:GetPlayers()) do setupPlayer(p) end
 end)
-
 track(Players.PlayerAdded:Connect(setupPlayer))
 track(Players.PlayerRemoving:Connect(removePlayer))
-
-track(LocalPlayer:GetPropertyChangedSignal("Team"):Connect(function()
+track(player:GetPropertyChangedSignal("Team"):Connect(function()
     if removed then return end
     applyStateToAll()
 end))
 
--- ============ RED DOT (also acts as cursor) ============
+-- ============ RED DOT ============
 local crosshairGui = Instance.new("ScreenGui")
 crosshairGui.Name = "VisualAidCrosshair"
 crosshairGui.ResetOnSpawn = false
 crosshairGui.IgnoreGuiInset = true
 crosshairGui.DisplayOrder = 1000
-crosshairGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
-
+crosshairGui.Parent = player:WaitForChild("PlayerGui")
 local dot = Instance.new("Frame")
-dot.Name = "Dot"
-dot.AnchorPoint = Vector2.new(0.5, 0.5)
-dot.Position = UDim2.new(0.5, 0, 0.5, 0)
+dot.AnchorPoint = Vector2.new(0.5, 0.5); dot.Position = UDim2.new(0.5, 0, 0.5, 0)
 dot.Size = UDim2.new(0, CONFIG.DotSize, 0, CONFIG.DotSize)
-dot.BackgroundColor3 = CONFIG.DotColor
-dot.BorderSizePixel = 0
-dot.Parent = crosshairGui
+dot.BackgroundColor3 = CONFIG.DotColor; dot.BorderSizePixel = 0; dot.Parent = crosshairGui
+local dotCorner = Instance.new("UICorner"); dotCorner.CornerRadius = UDim.new(0.5, 0); dotCorner.Parent = dot
 
-local dotCorner = Instance.new("UICorner")
-dotCorner.CornerRadius = UDim.new(0.5, 0)
-dotCorner.Parent = dot
+track(RunService.RenderStepped:Connect(function()
+    if removed then return end
+    local mouseFree = UIS.MouseBehavior ~= Enum.MouseBehavior.LockCenter
+    dot.Visible = CONFIG.CrosshairEnabled and state.Enabled and not mouseFree
+end))
 
-local dotStroke = Instance.new("UIStroke")
-dotStroke.Color = Color3.fromRGB(255, 255, 255)
-dotStroke.Thickness = 1.5
-dotStroke.Transparency = 1
-dotStroke.Parent = dot
-
--- ============ AMMO COUNTER ============
-local ammoGui = Instance.new("ScreenGui")
-ammoGui.Name = "VisualAidAmmo"
-ammoGui.ResetOnSpawn = false
-ammoGui.IgnoreGuiInset = true
-ammoGui.DisplayOrder = 1000
-ammoGui.Parent = LocalPlayer:WaitForChild("PlayerGui")
-
-local ammoLabel = Instance.new("TextLabel")
-ammoLabel.Name = "AmmoLabel"
-ammoLabel.Size = CONFIG.AmmoLabelSize
-ammoLabel.Position = CONFIG.AmmoLabelPos
-ammoLabel.BackgroundTransparency = 1
-ammoLabel.Font = Enum.Font.GothamBold
-ammoLabel.TextSize = CONFIG.AmmoLabelFontSize
-ammoLabel.TextColor3 = Color3.new(1, 1, 1)
-ammoLabel.TextStrokeTransparency = 0
-ammoLabel.TextStrokeColor3 = Color3.new(0, 0, 0)
-ammoLabel.TextXAlignment = Enum.TextXAlignment.Right
-ammoLabel.TextYAlignment = Enum.TextYAlignment.Center
-ammoLabel.Text = ""
-ammoLabel.Visible = false
-ammoLabel.Parent = ammoGui
-
-local AMMO_NAME_HINTS = {"ammo", "bullet", "clip", "mag", "round", "shot"}
-
-local function nameLooksLikeAmmo(name)
-    local lower = name:lower()
-
-    for _, hint in ipairs(AMMO_NAME_HINTS) do
-        if lower:find(hint) then return true end
-    end
-
-    return false
-end
-
-local cachedAmmoLabel = nil
-
-local function scanForAmmo()
-    if cachedAmmoLabel and cachedAmmoLabel.Parent and cachedAmmoLabel.Visible then
-        local t = cachedAmmoLabel.Text
-        if t:match("%d") then return t end
-        cachedAmmoLabel = nil
-    end
-
-    cachedAmmoLabel = nil
-
-    local char = LocalPlayer.Character
-    local tool = char and char:FindFirstChildOfClass("Tool")
-
-    if tool then
-        for _, name in ipairs({
-            "Ammo", "CurrentAmmo", "Clip", "Magazine", "Bullets",
-            "AmmoCount", "Current", "Rounds", "RoundsInMag"
-        }) do
-            local ok, val = pcall(function()
-                return tool:GetAttribute(name)
-            end)
-
-            if ok and type(val) == "number" then
-                return string.format("%d", val)
-            end
-        end
-
-        for _, child in ipairs(tool:GetChildren()) do
-            if child:IsA("IntValue") or child:IsA("NumberValue") or child:IsA("StringValue") then
-                if nameLooksLikeAmmo(child.Name) then
-                    return tostring(child.Value)
-                end
-            end
-        end
-    end
-
-    local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
-
-    if playerGui then
-        for _, obj in ipairs(playerGui:GetDescendants()) do
-            if obj:IsA("TextLabel") and obj.Visible and obj.AbsoluteSize.X > 0 then
-                local text = obj.Text
-
-                if (text:match("^%d+$") or text:match("^%d+%s*/%s*%d+$"))
-                    and nameLooksLikeAmmo(obj.Name) then
-                    cachedAmmoLabel = obj
-                    return text
-                end
-            end
-        end
-    end
-
-    return nil
-end
-
-local function updateAmmoDisplay()
-    if not CONFIG.ShowAmmoCounter then
-        ammoLabel.Visible = false
-        return
-    end
-
-    local char = LocalPlayer.Character
-    local tool = char and char:FindFirstChildOfClass("Tool")
-
-    if tool then
-        local ammo = scanForAmmo()
-        ammoLabel.Visible = true
-        ammoLabel.Text = ammo or "--"
-    else
-        ammoLabel.Visible = false
-        cachedAmmoLabel = nil
-    end
-end
-
-task.spawn(function()
-    while not removed do
-        updateAmmoDisplay()
-        task.wait(0.2)
-    end
-end)
-
--- ============ AIM ASSIST (head targeting) ============
+-- ============ AIM ASSIST ============
 local cosFOV = math.cos(math.rad(CONFIG.AimAssistFOV))
-
-local function getHRP(character)
-    if not character then return nil end
-    return character:FindFirstChild("HumanoidRootPart")
-end
-
-local function getAimPart(character)
+local function getAimPart(char)
     if CONFIG.AimForHead then
-        local head = character:FindFirstChild("Head")
+        local head = char:FindFirstChild("Head")
         if head then return head end
     end
-
-    return character:FindFirstChild("UpperTorso")
-        or character:FindFirstChild("Torso")
-        or character:FindFirstChild("HumanoidRootPart")
+    return char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or char:FindFirstChild("HumanoidRootPart")
 end
-
-local function getAimPosition(character)
-    local part = getAimPart(character)
+local function getAimPosition(char)
+    local part = getAimPart(char)
     return part and part.Position
 end
-
-local function getPredictedAimPosition(character, basePos)
+local function getPredicted(char, basePos)
     if CONFIG.AimAssistPrediction <= 0 then return basePos end
-
-    local part = getAimPart(character)
+    local part = getAimPart(char)
     if not part then return basePos end
-
     local vel = part.AssemblyLinearVelocity or Vector3.zero
     local dist = (basePos - Camera.CFrame.Position).Magnitude
     local distScale = math.clamp(dist / 100, 0.5, 1.5)
-    local leadTime = math.min(CONFIG.AimAssistPrediction * distScale, 0.15)
-
-    return basePos + Vector3.new(
-        vel.X * leadTime,
-        vel.Y * leadTime * 0.3,
-        vel.Z * leadTime
-    )
+    local lead = math.min(CONFIG.AimAssistPrediction * distScale, 0.15)
+    return basePos + Vector3.new(vel.X * lead, vel.Y * lead * 0.3, vel.Z * lead)
 end
-
-local function isPartSeeThrough(part)
-    if part.Material == Enum.Material.Glass
-        or part.Material == Enum.Material.Grass
-        or part.Material == Enum.Material.LeafyGrass
-        or part.Material == Enum.Material.ForceField then
-        return true
-    end
-
+local function isSeeThrough(part)
+    if part.Material == Enum.Material.Glass or part.Material == Enum.Material.Grass
+        or part.Material == Enum.Material.LeafyGrass or part.Material == Enum.Material.ForceField then return true end
     if part.Transparency > 0.4 then return true end
     if not part.CanCollide then return true end
-
     return false
 end
-
-local function hasLineOfSight(myPos, targetPos, targetCharacter)
+local function hasLOS(myPos, targetPos, targetChar)
     if not CONFIG.RequireLineOfSight then return true end
-
-    local targetPlayer = targetCharacter and Players:GetPlayerFromCharacter(targetCharacter)
+    local targetPlayer = targetChar and Players:GetPlayerFromCharacter(targetChar)
     local dir = targetPos - myPos
     local dirUnit = dir.Unit
     local remaining = dir.Magnitude
     local origin = myPos
-    local ignore = {LocalPlayer.Character}
-
+    local ignore = {player.Character}
     for _ = 1, 10 do
         local params = RaycastParams.new()
         params.FilterType = Enum.RaycastFilterType.Exclude
         params.FilterDescendantsInstances = ignore
         params.IgnoreWater = true
-
         local result = workspace:Raycast(origin, dirUnit * remaining, params)
         if not result then return true end
-
         local hit = result.Instance
         local hitModel = hit:FindFirstAncestorOfClass("Model")
         local hitPlayer = hitModel and Players:GetPlayerFromCharacter(hitModel)
-
         if hitPlayer and hitPlayer == targetPlayer then return true end
-
-        if isPartSeeThrough(hit) then
+        if isSeeThrough(hit) then
             table.insert(ignore, hit)
             origin = result.Position + dirUnit * 0.15
             remaining = (targetPos - origin).Magnitude
-
             if remaining <= 0.1 then return true end
         else
             return false
         end
     end
-
     return true
 end
-
 local function findBestTarget()
     local myPos = Camera.CFrame.Position
     local lookDir = Camera.CFrame.LookVector
-    local bestPlayer, bestScore = nil, math.huge
-
-    for _, player in ipairs(Players:GetPlayers()) do
-        if player ~= LocalPlayer and not isTeammate(player) then
-            local char = player.Character
-
+    local best, bestScore = nil, math.huge
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= player and not isTeammate(p) then
+            local char = p.Character
             if char then
-                local humanoid = char:FindFirstChildOfClass("Humanoid")
-
-                if humanoid and humanoid.Health > 0 then
+                local hum = char:FindFirstChildOfClass("Humanoid")
+                if hum and hum.Health > 0 then
                     local aimPos = getAimPosition(char)
-
                     if aimPos then
-                        local toTarget = aimPos - myPos
-                        local dist = toTarget.Magnitude
-
+                        local toT = aimPos - myPos
+                        local dist = toT.Magnitude
                         if dist <= CONFIG.AimAssistRange and dist > 0.1 then
-                            local dirNorm = toTarget.Unit
-                            local dotv = lookDir:Dot(dirNorm)
-
-                            if dotv >= cosFOV and hasLineOfSight(myPos, aimPos, char) then
+                            local dotv = lookDir:Dot(toT.Unit)
+                            if dotv >= cosFOV and hasLOS(myPos, aimPos, char) then
                                 local score = (1 - dotv) * 10 + dist * 0.001
-
-                                if score < bestScore then
-                                    bestScore = score
-                                    bestPlayer = player
-                                end
+                                if score < bestScore then bestScore = score; best = p end
                             end
                         end
                     end
@@ -686,767 +392,508 @@ local function findBestTarget()
             end
         end
     end
-
-    return bestPlayer
+    return best
 end
-
 local currentTarget = nil
-
 track(RunService.RenderStepped:Connect(function(dt)
     if removed then return end
-
-    if not state.AimAssistOn or not state.Enabled then
-        currentTarget = nil
-        return
-    end
-
+    if not state.AimAssistOn or not state.Enabled then currentTarget = nil; return end
     if currentTarget then
-        if isTeammate(currentTarget) then
-            currentTarget = nil
+        if isTeammate(currentTarget) then currentTarget = nil
         else
             local c = currentTarget.Character
             local h = c and c:FindFirstChildOfClass("Humanoid")
-
-            if not h or h.Health <= 0 then
-                currentTarget = nil
-            end
+            if not h or h.Health <= 0 then currentTarget = nil end
         end
     end
-
-    if not currentTarget then
-        currentTarget = findBestTarget()
-    end
-
+    if not currentTarget then currentTarget = findBestTarget() end
     if math.random() < 0.05 then
         local nt = findBestTarget()
         if nt then currentTarget = nt end
     end
-
     if not currentTarget then return end
-
     local char = currentTarget.Character
-    if not char then
-        currentTarget = nil
-        return
-    end
-
-    local actualPos = getAimPosition(char)
-    if not actualPos then
-        currentTarget = nil
-        return
-    end
-
+    if not char then currentTarget = nil; return end
+    local actual = getAimPosition(char)
+    if not actual then currentTarget = nil; return end
     local myPos = Camera.CFrame.Position
-
-    if not hasLineOfSight(myPos, actualPos, char) then
-        currentTarget = nil
-        return
-    end
-
-    local aimPos = getPredictedAimPosition(char, actualPos)
-    local toTarget = aimPos - myPos
-
-    if toTarget.Magnitude < 0.1 then return end
-
+    if not hasLOS(myPos, actual, char) then currentTarget = nil; return end
+    local aimPos = getPredicted(char, actual)
+    local toT = aimPos - myPos
+    if toT.Magnitude < 0.1 then return end
     local curDir = Camera.CFrame.LookVector
-    local wantDir = toTarget.Unit
+    local wantDir = toT.Unit
     local dotv = math.clamp(curDir:Dot(wantDir), -1, 1)
     local angle = math.acos(dotv)
-
     if angle < 0.001 then return end
 
     local strength = math.max(CONFIG.AimAssistStrength, 0.01)
-    local tau = 0.1 / strength
-    local fraction = math.min(dt / tau, 1)
-
-    if angle > math.rad(5) then
-        fraction = math.min(fraction * 1.5, 1)
+    local SNAP_THRESHOLD = 0.65
+    if strength >= SNAP_THRESHOLD then
+        local fraction = math.min(dt * 80, 1)
+        local newDir = (curDir * (1 - fraction) + wantDir * fraction).Unit
+        Camera.CFrame = CFrame.lookAt(myPos, myPos + newDir)
+    else
+        local tau = 0.1 / strength
+        local fraction = math.min(dt / tau, 1)
+        if angle > math.rad(5) then fraction = math.min(fraction * 1.5, 1) end
+        local pull = math.min(angle * fraction, CONFIG.AimAssistMaxPull)
+        local blend = pull / angle
+        local newDir = (curDir * (1 - blend) + wantDir * blend).Unit
+        Camera.CFrame = CFrame.lookAt(myPos, myPos + newDir)
     end
-
-    local pull = math.min(angle * fraction, CONFIG.AimAssistMaxPull)
-    local blend = pull / angle
-    local newDir = (curDir * (1 - blend) + wantDir * blend).Unit
-
-    Camera.CFrame = CFrame.lookAt(myPos, myPos + newDir)
 end))
 
--- =====================================================
--- GUI STYLING
--- =====================================================
-local ACCENT_TOP    = Color3.fromRGB(230, 60, 240)
-local ACCENT_BOTTOM = Color3.fromRGB(140, 10, 170)
-local BG_TOP        = Color3.fromRGB(70, 70, 85)
-local BG_BOTTOM     = Color3.fromRGB(45, 45, 60)
-
-local function styleText(lbl)
-    lbl.TextColor3 = Color3.new(1, 1, 1)
-    lbl.TextStrokeTransparency = 0
-    lbl.TextStrokeColor3 = Color3.new(0, 0, 0)
+-- ═══════════════════════════════════════════════════════════
+-- HUD (fixed-size, manual layout)
+-- ═══════════════════════════════════════════════════════════
+local function new(class, props, parent)
+    local o = Instance.new(class)
+    for k, v in pairs(props) do o[k] = v end
+    o.Parent = parent
+    return o
 end
 
-local function styleButton(btn, bgColor3)
-    btn.BackgroundColor3 = bgColor3 or Color3.fromRGB(50, 50, 62)
-    btn.AutoButtonColor = false
-    btn.ZIndex = 2
+local HUD_W = 320
+local HUD_H = 420
+local HANDLE_H = 26
+local STATS_H = 34
+local BODY_H = HUD_H - HANDLE_H - STATS_H
 
-    styleText(btn)
+local hudGui = new("ScreenGui", {
+    Name = "VisualAidHUD", ResetOnSpawn = false,
+    IgnoreGuiInset = true, DisplayOrder = 999,
+}, player:WaitForChild("PlayerGui"))
 
-    local c = Instance.new("UICorner")
-    c.CornerRadius = UDim.new(0, 8)
-    c.Parent = btn
+local frame = new("Frame", {
+    Size = UDim2.fromOffset(HUD_W, HUD_H),
+    Position = UDim2.new(1, -HUD_W - 24, 0, 24),
+    BackgroundColor3 = Color3.fromRGB(22, 24, 30),
+    BorderSizePixel = 0, Visible = true,
+}, hudGui)
+new("UICorner", { CornerRadius = UDim.new(0, 8) }, frame)
+new("UIGradient", {
+    Color = ColorSequence.new(Color3.fromRGB(18, 20, 24), Color3.fromRGB(28, 32, 38)),
+    Rotation = 90,
+}, frame)
 
-    local grad = Instance.new("UIGradient")
-    grad.Rotation = 90
-    grad.Color = ColorSequence.new{
-        ColorSequenceKeypoint.new(0, BG_TOP),
-        ColorSequenceKeypoint.new(1, BG_BOTTOM),
-    }
-    grad.Parent = btn
+-- Handle
+local handle = new("Frame", {
+    Position = UDim2.fromOffset(0, 0),
+    Size = UDim2.fromOffset(244, HANDLE_H),
+    BackgroundTransparency = 1, Active = true,
+}, frame)
+local gripFrame = new("Frame", {
+    Position = UDim2.fromOffset(118, 6), Size = UDim2.fromOffset(28, 3),
+    BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.78,
+    BorderSizePixel = 0,
+}, handle)
+new("UICorner", { CornerRadius = UDim.new(0, 2) }, gripFrame)
 
-    return grad
+local titleLabel = new("TextLabel", {
+    Text = MENU_NAME, Position = UDim2.fromOffset(14, 0),
+    Size = UDim2.fromOffset(180, HANDLE_H),
+    BackgroundTransparency = 1, TextSize = 11, Font = MONO, TextColor3 = MUTED,
+    TextXAlignment = Enum.TextXAlignment.Left,
+}, handle)
+
+-- Icon buttons
+local function iconButton(glyph, x)
+    local b = new("TextButton", {
+        Text = glyph, Position = UDim2.fromOffset(x, 2),
+        Size = UDim2.fromOffset(22, 22),
+        BackgroundTransparency = 1, TextSize = 16,
+        Font = Enum.Font.Gotham, TextColor3 = MUTED, AutoButtonColor = false,
+    }, frame)
+    new("UICorner", { CornerRadius = UDim.new(0, 4) }, b)
+    b.MouseEnter:Connect(function()
+        TweenService:Create(b, TweenInfo.new(0.1), { TextColor3 = INK, BackgroundTransparency = 0.88 }):Play()
+    end)
+    b.MouseLeave:Connect(function()
+        TweenService:Create(b, TweenInfo.new(0.1), { TextColor3 = MUTED, BackgroundTransparency = 1 }):Play()
+    end)
+    return b
+end
+local powerBtn = iconButton("⏻", 244)
+local minBtn = iconButton("–", 268)
+local closeBtn = iconButton("×", 292)
+
+-- Body
+local body = new("ScrollingFrame", {
+    Position = UDim2.fromOffset(0, HANDLE_H),
+    Size = UDim2.fromOffset(HUD_W, BODY_H),
+    BackgroundTransparency = 1, BorderSizePixel = 0,
+    ScrollBarThickness = 2, ScrollBarImageColor3 = MUTED,
+    CanvasSize = UDim2.new(0, 0, 0, 0),
+    ScrollingDirection = Enum.ScrollingDirection.Y,
+}, frame)
+
+-- Stats bar
+local statsBar = new("Frame", {
+    Position = UDim2.fromOffset(0, HANDLE_H + BODY_H),
+    Size = UDim2.fromOffset(HUD_W, STATS_H),
+    BackgroundTransparency = 1, BorderSizePixel = 0,
+}, frame)
+new("Frame", {
+    Position = UDim2.fromOffset(14, 0), Size = UDim2.fromOffset(292, 1),
+    BackgroundColor3 = Color3.new(1, 1, 1), BackgroundTransparency = 0.91,
+    BorderSizePixel = 0,
+}, statsBar)
+
+local function txt(parent, str, x, y, w, h, size, font, color, align)
+    return new("TextLabel", {
+        Text = str, Position = UDim2.fromOffset(x, y),
+        Size = UDim2.fromOffset(w, h), BackgroundTransparency = 1,
+        TextSize = size, Font = font, TextColor3 = color,
+        TextXAlignment = align or Enum.TextXAlignment.Left,
+    }, parent)
 end
 
-local function setButtonOn(grad, on)
-    if on then
-        grad.Color = ColorSequence.new{
-            ColorSequenceKeypoint.new(0, ACCENT_TOP),
-            ColorSequenceKeypoint.new(1, ACCENT_BOTTOM),
-        }
-    else
-        grad.Color = ColorSequence.new{
-            ColorSequenceKeypoint.new(0, BG_TOP),
-            ColorSequenceKeypoint.new(1, BG_BOTTOM),
-        }
+txt(statsBar, "FPS", 14, 6, 90, 12, 10, MONO, MUTED)
+txt(statsBar, "PING", 114, 6, 90, 12, 10, MONO, MUTED)
+txt(statsBar, "POS X, Z", 214, 6, 92, 12, 10, MONO, MUTED)
+local fpsLabel = txt(statsBar, "--", 14, 18, 90, 14, 12, MONO, INK)
+local pingLabel = txt(statsBar, "-- ms", 114, 18, 90, 14, 12, MONO, INK)
+local posLabel = txt(statsBar, "--", 214, 18, 92, 14, 12, MONO, INK)
+
+-- ═══════════════════════════════════════════════════════════
+-- MANUAL LAYOUT FOR SECTIONS (fixed key mismatch)
+-- ═══════════════════════════════════════════════════════════
+local SECTIONS = {
+    AIM    = "AIM ASSIST",
+    VISUAL = "VISUAL AID",
+    WORLD  = "WORLD",
+}
+
+local sectionExpanded = {
+    [SECTIONS.AIM] = false,
+    [SECTIONS.VISUAL] = false,
+    [SECTIONS.WORLD] = false,
+}
+local layoutRows = {}
+
+local function recalcLayout()
+    local y = 6
+    for _, entry in ipairs(layoutRows) do
+        local show = (entry.section == nil) or (sectionExpanded[entry.section] == true)
+        entry.row.Visible = show
+        if show then
+            entry.row.Position = UDim2.fromOffset(14, y)
+            y = y + entry.height + 2
+        end
     end
+    body.CanvasSize = UDim2.new(0, 0, 0, y + 8)
 end
 
-local gui = Instance.new("ScreenGui")
-gui.Name = "VisualAidGui"
-gui.ResetOnSpawn = false
-gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-gui.IgnoreGuiInset = true
-gui.DisplayOrder = 999
-gui.Enabled = true
-gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+local function addSectionHeader(sectionKey, displayText, startExpanded)
+    sectionExpanded[sectionKey] = startExpanded or false
 
-local panel = Instance.new("Frame")
-panel.Name = "Panel"
-panel.Size = UDim2.new(0, 280, 0, 560)
-panel.Position = UDim2.new(0, 20, 0.5, -280)
-panel.BackgroundColor3 = Color3.fromRGB(50, 40, 70)
-panel.BorderSizePixel = 0
-panel.Active = true
-panel.Draggable = true
-panel.Visible = false
-panel.ZIndex = 1
-panel.Parent = gui
+    local header = new("TextButton", {
+        Text = (startExpanded and "▼  " or "▶  ") .. displayText,
+        BackgroundTransparency = 1, AutoButtonColor = false,
+        Size = UDim2.new(1, 0, 0, 20),
+        Font = MONO, TextSize = 11,
+        TextColor3 = startExpanded and INK or MUTED,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, body)
+    header.MouseEnter:Connect(function()
+        if not sectionExpanded[sectionKey] then
+            TweenService:Create(header, TweenInfo.new(0.1), { TextColor3 = INK }):Play()
+        end
+    end)
+    header.MouseLeave:Connect(function()
+        if not sectionExpanded[sectionKey] then
+            TweenService:Create(header, TweenInfo.new(0.1), { TextColor3 = MUTED }):Play()
+        end
+    end)
+    header.MouseButton1Click:Connect(function()
+        if removed then return end
+        sectionExpanded[sectionKey] = not sectionExpanded[sectionKey]
+        header.Text = (sectionExpanded[sectionKey] and "▼  " or "▶  ") .. displayText
+        header.TextColor3 = sectionExpanded[sectionKey] and INK or MUTED
+        recalcLayout()
+    end)
+    table.insert(layoutRows, {row = header, section = nil, height = 20})
+    return header
+end
 
-local panelCorner = Instance.new("UICorner")
-panelCorner.CornerRadius = UDim.new(0, 14)
-panelCorner.Parent = panel
-
-local panelGrad = Instance.new("UIGradient")
-panelGrad.Color = ColorSequence.new{
-    ColorSequenceKeypoint.new(0, Color3.fromRGB(50, 40, 70)),
-    ColorSequenceKeypoint.new(0.5, Color3.fromRGB(32, 25, 45)),
-    ColorSequenceKeypoint.new(1, Color3.fromRGB(18, 14, 28)),
-}
-panelGrad.Rotation = 135
-panelGrad.Parent = panel
-
-local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -16, 0, 34)
-title.Position = UDim2.new(0, 8, 0, 8)
-title.BackgroundTransparency = 1
-title.Font = Enum.Font.GothamBold
-title.TextSize = 22
-title.TextColor3 = Color3.fromRGB(255, 130, 255)
-title.TextStrokeTransparency = 0
-title.TextStrokeColor3 = Color3.new(0, 0, 0)
-title.Text = "retard"
-title.TextXAlignment = Enum.TextXAlignment.Left
-title.ZIndex = 2
-title.Parent = panel
-
-local hint = Instance.new("TextLabel")
-hint.Size = UDim2.new(0, 110, 0, 34)
-hint.Position = UDim2.new(1, -118, 0, 8)
-hint.BackgroundTransparency = 1
-hint.Font = Enum.Font.GothamBold
-hint.TextSize = 11
-hint.TextColor3 = Color3.fromRGB(220, 220, 235)
-hint.TextStrokeTransparency = 0
-hint.TextStrokeColor3 = Color3.new(0, 0, 0)
-hint.Text = "Home to close"
-hint.TextXAlignment = Enum.TextXAlignment.Right
-hint.ZIndex = 2
-hint.Parent = panel
-
-local divider = Instance.new("Frame")
-divider.Size = UDim2.new(1, -16, 0, 2)
-divider.Position = UDim2.new(0, 8, 0, 46)
-divider.BackgroundColor3 = Color3.new(1, 1, 1)
-divider.BorderSizePixel = 0
-divider.ZIndex = 2
-divider.Parent = panel
-
-local dividerCorner = Instance.new("UICorner")
-dividerCorner.CornerRadius = UDim.new(1, 0)
-dividerCorner.Parent = divider
-
-local dividerGrad = Instance.new("UIGradient")
-dividerGrad.Color = ColorSequence.new{
-    ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 0, 255)),
-    ColorSequenceKeypoint.new(0.5, Color3.fromRGB(140, 80, 180)),
-    ColorSequenceKeypoint.new(1, Color3.fromRGB(50, 40, 70)),
-}
-dividerGrad.Parent = divider
-
-local function makeToggle(labelText, getter, setter, yPos)
-    local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(1, -16, 0, 36)
-    btn.Position = UDim2.new(0, 8, 0, yPos)
-    btn.BorderSizePixel = 0
-    btn.Font = Enum.Font.GothamBold
-    btn.TextSize = 15
-    btn.TextXAlignment = Enum.TextXAlignment.Left
-    btn.Text = "  " .. labelText
-    btn.Parent = panel
-
-    local grad = styleButton(btn)
-
+local function addToggleRow(sectionKey, label, getter, setter)
+    local row = new("TextButton", {
+        Text = "", BackgroundTransparency = 1, AutoButtonColor = false,
+        Size = UDim2.new(1, 0, 0, 18),
+    }, body)
+    local ind = new("Frame", {
+        Position = UDim2.fromOffset(10, 6), Size = UDim2.fromOffset(6, 6),
+        BackgroundColor3 = MUTED, BorderSizePixel = 0,
+    }, row)
+    new("UICorner", { CornerRadius = UDim.new(0, 3) }, ind)
+    local lbl = new("TextLabel", {
+        Text = label, Position = UDim2.fromOffset(24, 0),
+        Size = UDim2.new(1, -24, 1, 0), BackgroundTransparency = 1,
+        TextSize = 11, Font = MONO, TextColor3 = MUTED,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, row)
     local function refresh()
         local on = getter()
-        btn.Text = (on and "✔  " or "✘  ") .. labelText
-        setButtonOn(grad, on)
+        ind.BackgroundColor3 = on and ACCENT or MUTED
+        ind.BackgroundTransparency = on and 0 or 0.6
+        lbl.TextColor3 = on and INK or MUTED
     end
-
-    btn.MouseButton1Click:Connect(function()
+    row.MouseButton1Click:Connect(function()
         if removed then return end
         setter(not getter())
         refresh()
     end)
-
     refresh()
-    return btn, refresh
+    table.insert(layoutRows, {row = row, section = sectionKey, height = 18})
+    return row
 end
 
-local y = 56
-local rowGap = 42
+local function addSliderRow(sectionKey)
+    local row = new("Frame", {
+        BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 24),
+    }, body)
+    local lbl = new("TextLabel", {
+        Text = NAMES.Strength .. ": " .. getStrengthName(CONFIG.AimAssistStrength),
+        Position = UDim2.fromOffset(10, 0),
+        Size = UDim2.new(1, -10, 0, 12), BackgroundTransparency = 1,
+        TextSize = 10, Font = MONO, TextColor3 = MUTED,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, row)
+    local barBg = new("Frame", {
+        Position = UDim2.fromOffset(10, 15), Size = UDim2.new(1, -20, 0, 3),
+        BackgroundColor3 = Color3.fromRGB(60, 60, 70), BorderSizePixel = 0,
+    }, row)
+    new("UICorner", { CornerRadius = UDim.new(1, 0) }, barBg)
+    local fill = new("Frame", {
+        Size = UDim2.fromScale(0.5, 1), BackgroundColor3 = ACCENT, BorderSizePixel = 0,
+    }, barBg)
+    new("UICorner", { CornerRadius = UDim.new(1, 0) }, fill)
 
-local masterBtn = Instance.new("TextButton")
-masterBtn.Size = UDim2.new(1, -16, 0, 42)
-masterBtn.Position = UDim2.new(0, 8, 0, y)
-masterBtn.BorderSizePixel = 0
-masterBtn.Font = Enum.Font.GothamBold
-masterBtn.TextSize = 16
-masterBtn.Text = "ON"
-masterBtn.Parent = panel
+    local hit = new("TextButton", {
+        Text = "", BackgroundTransparency = 1, AutoButtonColor = false,
+        Position = UDim2.fromOffset(0, 10), Size = UDim2.new(1, 0, 0, 12),
+    }, row)
 
-local mGrad = styleButton(masterBtn)
-
-local function refreshMaster()
-    if state.Enabled then
-        masterBtn.Text = "ON  (click to turn OFF)"
-        setButtonOn(mGrad, true)
-    else
-        masterBtn.Text = "OFF  (click to turn ON)"
-        mGrad.Color = ColorSequence.new{
-            ColorSequenceKeypoint.new(0, Color3.fromRGB(210, 60, 70)),
-            ColorSequenceKeypoint.new(1, Color3.fromRGB(120, 25, 35)),
-        }
+    local sliderDragging = false
+    local function setFromX(absX)
+        local bgAbs = barBg.AbsolutePosition
+        local bgSize = barBg.AbsoluteSize
+        if bgSize.X <= 0 then return end
+        local rel = math.clamp((absX - bgAbs.X) / bgSize.X, 0, 1)
+        local s = CONFIG.AimAssistMinStrength + rel * (CONFIG.AimAssistMaxStrength - CONFIG.AimAssistMinStrength)
+        CONFIG.AimAssistStrength = s
+        fill.Size = UDim2.fromScale(rel, 1)
+        lbl.Text = NAMES.Strength .. ": " .. getStrengthName(s)
     end
+    hit.InputBegan:Connect(function(input)
+        if removed then return end
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            sliderDragging = true
+            setFromX(input.Position.X)
+        end
+    end)
+    track(UIS.InputChanged:Connect(function(input)
+        if removed then return end
+        if sliderDragging and (input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch) then
+            setFromX(input.Position.X)
+        end
+    end))
+    track(UIS.InputEnded:Connect(function(input)
+        if removed then return end
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+            sliderDragging = false
+        end
+    end))
+    table.insert(layoutRows, {row = row, section = sectionKey, height = 24})
+    return row
 end
 
-masterBtn.MouseButton1Click:Connect(function()
-    if removed then return end
+local function addHintRow()
+    local row = new("TextLabel", {
+        Text = NAMES.Hint,
+        BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 14),
+        TextSize = 10, Font = MONO, TextColor3 = MUTED,
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, body)
+    table.insert(layoutRows, {row = row, section = nil, height = 14})
+end
+
+-- ═══════════════════════════════════════════════════════════
+-- BUILD SECTIONS
+-- ═══════════════════════════════════════════════════════════
+
+-- AIM ASSIST (starts expanded)
+addSectionHeader(SECTIONS.AIM, NAMES.SectionAim, true)
+addToggleRow(SECTIONS.AIM, NAMES.AimAssist,
+    function() return state.AimAssistOn end,
+    function(v) state.AimAssistOn = v end)
+addToggleRow(SECTIONS.AIM, NAMES.AimForHead,
+    function() return CONFIG.AimForHead end,
+    function(v) CONFIG.AimForHead = v end)
+addSliderRow(SECTIONS.AIM)
+
+-- VISUAL AID (starts collapsed)
+addSectionHeader(SECTIONS.VISUAL, NAMES.SectionVisual, false)
+addToggleRow(SECTIONS.VISUAL, NAMES.Highlight,
+    function() return state.EnableHighlight end,
+    function(v) state.EnableHighlight = v; applyStateToAll() end)
+addToggleRow(SECTIONS.VISUAL, NAMES.NameTag,
+    function() return state.EnableBillboard end,
+    function(v) state.EnableBillboard = v; applyStateToAll() end)
+addToggleRow(SECTIONS.VISUAL, NAMES.FeetMarker,
+    function() return state.EnableTracer end,
+    function(v) state.EnableTracer = v; applyStateToAll() end)
+addToggleRow(SECTIONS.VISUAL, NAMES.Crosshair,
+    function() return CONFIG.CrosshairEnabled end,
+    function(v) CONFIG.CrosshairEnabled = v end)
+
+-- WORLD (starts collapsed)
+addSectionHeader(SECTIONS.WORLD, NAMES.SectionWorld, false)
+addToggleRow(SECTIONS.WORLD, NAMES.Fog,
+    function() return state.FogRemoved end,
+    function(v) state.FogRemoved = v; setFogRemoved(v) end)
+addToggleRow(SECTIONS.WORLD, NAMES.Brightness,
+    function() return state.BrightnessOn end,
+    function(v) state.BrightnessOn = v; setBrightness(v) end)
+
+addHintRow()
+recalcLayout()
+
+-- ═══════════════════════════════════════════════════════════
+-- DRAGGING
+-- ═══════════════════════════════════════════════════════════
+local dragging, dragStart, startPos
+handle.InputBegan:Connect(function(input)
+    local t = input.UserInputType
+    if t == Enum.UserInputType.MouseButton1 or t == Enum.UserInputType.Touch then
+        dragging, dragStart, startPos = true, input.Position, frame.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then dragging = false end
+        end)
+    end
+end)
+UIS.InputChanged:Connect(function(input)
+    local t = input.UserInputType
+    if dragging and (t == Enum.UserInputType.MouseMovement or t == Enum.UserInputType.Touch) then
+        local d = input.Position - dragStart
+        frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X,
+            startPos.Y.Scale, startPos.Y.Offset + d.Y)
+    end
+end)
+
+-- ═══════════════════════════════════════════════════════════
+-- MINIMIZE
+-- ═══════════════════════════════════════════════════════════
+local minimized = false
+minBtn.MouseButton1Click:Connect(function()
+    minimized = not minimized
+    if minimized then
+        body.Visible = false
+        statsBar.Visible = false
+        frame.Size = UDim2.fromOffset(HUD_W, HANDLE_H)
+    else
+        body.Visible = true
+        statsBar.Visible = true
+        frame.Size = UDim2.fromOffset(HUD_W, HUD_H)
+    end
+end)
+
+-- ═══════════════════════════════════════════════════════════
+-- POWER BUTTON
+-- ═══════════════════════════════════════════════════════════
+local function refreshPower()
+    powerBtn.TextColor3 = state.Enabled and ACCENT or Color3.fromRGB(200, 60, 60)
+end
+powerBtn.MouseButton1Click:Connect(function()
     state.Enabled = not state.Enabled
-    refreshMaster()
     applyStateToAll()
+    refreshPower()
 end)
-
-refreshMaster()
-
-y = y + 50
-
-local _, refreshH = makeToggle("Highlight outline", function()
-    return state.EnableHighlight
-end, function(v)
-    state.EnableHighlight = v
-    applyStateToAll()
-end, y)
-
-y = y + rowGap
-
-local _, refreshB = makeToggle("Name + distance tag", function()
-    return state.EnableBillboard
-end, function(v)
-    state.EnableBillboard = v
-    applyStateToAll()
-end, y)
-
-y = y + rowGap
-
-local _, refreshT = makeToggle("Feet marker dot", function()
-    return state.EnableTracer
-end, function(v)
-    state.EnableTracer = v
-    applyStateToAll()
-end, y)
-
-y = y + rowGap
-
-local _, refreshDot = makeToggle("Red dot crosshair", function()
-    return CONFIG.CrosshairEnabled
-end, function(v)
-    CONFIG.CrosshairEnabled = v
-end, y)
-
-y = y + rowGap
-
-local _, refreshAA = makeToggle("Aim assist", function()
-    return state.AimAssistOn
-end, function(v)
-    state.AimAssistOn = v
-end, y)
-
-y = y + rowGap
-
-local _, refreshHead = makeToggle("Aim for head", function()
-    return CONFIG.AimForHead
-end, function(v)
-    CONFIG.AimForHead = v
-end, y)
-
-y = y + rowGap
-
-local _, refreshFog = makeToggle("Remove fog", function()
-    return state.FogRemoved
-end, function(v)
-    state.FogRemoved = v
-    setFogRemoved(v)
-end, y)
-
-y = y + rowGap
-
-local _, refreshBright = makeToggle("Brighter world", function()
-    return state.BrightnessOn
-end, function(v)
-    state.BrightnessOn = v
-    setBrightness(v)
-end, y)
-
-y = y + rowGap + 4
-
--- Slider
-local sliderLabel = Instance.new("TextLabel")
-sliderLabel.Size = UDim2.new(1, -16, 0, 22)
-sliderLabel.Position = UDim2.new(0, 8, 0, y)
-sliderLabel.BackgroundTransparency = 1
-sliderLabel.Font = Enum.Font.GothamBold
-sliderLabel.TextSize = 14
-sliderLabel.TextColor3 = Color3.new(1, 1, 1)
-sliderLabel.TextStrokeTransparency = 0
-sliderLabel.TextStrokeColor3 = Color3.new(0, 0, 0)
-sliderLabel.Text = "  Aim assist: " .. getStrengthName(CONFIG.AimAssistStrength)
-sliderLabel.TextXAlignment = Enum.TextXAlignment.Left
-sliderLabel.ZIndex = 2
-sliderLabel.Parent = panel
-
-y = y + 24
-
-local sliderBg = Instance.new("Frame")
-sliderBg.Size = UDim2.new(1, -16, 0, 18)
-sliderBg.Position = UDim2.new(0, 8, 0, y)
-sliderBg.BackgroundColor3 = Color3.fromRGB(35, 30, 50)
-sliderBg.BorderSizePixel = 0
-sliderBg.Active = true
-sliderBg.ZIndex = 2
-sliderBg.Parent = panel
-
-local sliderBgCorner = Instance.new("UICorner")
-sliderBgCorner.CornerRadius = UDim.new(1, 0)
-sliderBgCorner.Parent = sliderBg
-
-local sliderFill = Instance.new("Frame")
-sliderFill.Size = UDim2.new(0.5, 0, 1, 0)
-sliderFill.BackgroundColor3 = Color3.new(1, 1, 1)
-sliderFill.BorderSizePixel = 0
-sliderFill.ZIndex = 2
-sliderFill.Parent = sliderBg
-
-local sliderFillCorner = Instance.new("UICorner")
-sliderFillCorner.CornerRadius = UDim.new(1, 0)
-sliderFillCorner.Parent = sliderFill
-
-local sliderFillGrad = Instance.new("UIGradient")
-sliderFillGrad.Color = ColorSequence.new{
-    ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 60, 255)),
-    ColorSequenceKeypoint.new(1, Color3.fromRGB(150, 40, 255)),
-}
-sliderFillGrad.Parent = sliderFill
-
-local sliderKnob = Instance.new("Frame")
-sliderKnob.Size = UDim2.new(0, 18, 0, 18)
-sliderKnob.Position = UDim2.new(0.5, -9, 0.5, -9)
-sliderKnob.BackgroundColor3 = Color3.new(1, 1, 1)
-sliderKnob.BorderSizePixel = 0
-sliderKnob.ZIndex = 3
-sliderKnob.Parent = sliderBg
-
-local sliderKnobCorner = Instance.new("UICorner")
-sliderKnobCorner.CornerRadius = UDim.new(0.5, 0)
-sliderKnobCorner.Parent = sliderKnob
-
-y = y + 26
-
-local sliderDragging = false
-
-local function setSliderFromInput(inputPos)
-    local bgAbs = sliderBg.AbsolutePosition
-    local bgSize = sliderBg.AbsoluteSize
-
-    if bgSize.X <= 0 then return end
-
-    local relX = math.clamp((inputPos.X - bgAbs.X) / bgSize.X, 0, 1)
-
-    local strength = CONFIG.AimAssistMinStrength
-        + relX * (CONFIG.AimAssistMaxStrength - CONFIG.AimAssistMinStrength)
-
-    CONFIG.AimAssistStrength = strength
-    sliderFill.Size = UDim2.new(relX, 0, 1, 0)
-    sliderKnob.Position = UDim2.new(relX, -9, 0.5, -9)
-    sliderLabel.Text = "  Aim assist: " .. getStrengthName(strength)
-end
-
-track(sliderBg.MouseEnter:Connect(function()
-    panel.Draggable = false
-end))
-
-track(sliderBg.MouseLeave:Connect(function()
-    if not sliderDragging then
-        panel.Draggable = true
-    end
-end))
-
-track(sliderBg.InputBegan:Connect(function(input)
-    if removed then return end
-
-    if input.UserInputType == Enum.UserInputType.MouseButton1
-        or input.UserInputType == Enum.UserInputType.Touch then
-        sliderDragging = true
-        panel.Draggable = false
-        setSliderFromInput(input.Position)
-    end
-end))
-
-track(UserInputService.InputChanged:Connect(function(input)
-    if removed then return end
-
-    if sliderDragging and (
-        input.UserInputType == Enum.UserInputType.MouseMovement
-        or input.UserInputType == Enum.UserInputType.Touch
-    ) then
-        setSliderFromInput(input.Position)
-    end
-end))
-
-track(UserInputService.InputEnded:Connect(function(input)
-    if removed then return end
-
-    if (
-        input.UserInputType == Enum.UserInputType.MouseButton1
-        or input.UserInputType == Enum.UserInputType.Touch
-    ) and sliderDragging then
-        sliderDragging = false
-
-        local mousePos = UserInputService:GetMouseLocation()
-        local bgPos = sliderBg.AbsolutePosition
-        local bgSize = sliderBg.AbsoluteSize
-
-        local overSlider = mousePos.X >= bgPos.X
-            and mousePos.X <= bgPos.X + bgSize.X
-            and mousePos.Y >= bgPos.Y
-            and mousePos.Y <= bgPos.Y + bgSize.Y
-
-        if not overSlider then
-            panel.Draggable = true
-        end
-    end
-end))
-
-local function refreshSliderVisual()
-    local range = CONFIG.AimAssistMaxStrength - CONFIG.AimAssistMinStrength
-    local rel = 0
-
-    if range > 0 then
-        rel = math.clamp(
-            (CONFIG.AimAssistStrength - CONFIG.AimAssistMinStrength) / range,
-            0,
-            1
-        )
-    end
-
-    sliderFill.Size = UDim2.new(rel, 0, 1, 0)
-    sliderKnob.Position = UDim2.new(rel, -9, 0.5, -9)
-    sliderLabel.Text = "  Aim assist: " .. getStrengthName(CONFIG.AimAssistStrength)
-end
-
-refreshSliderVisual()
-
-y = y + 12
-
-local colorBtn = Instance.new("TextButton")
-colorBtn.Size = UDim2.new(1, -16, 0, 36)
-colorBtn.Position = UDim2.new(0, 8, 0, y)
-colorBtn.BorderSizePixel = 0
-colorBtn.Font = Enum.Font.GothamBold
-colorBtn.TextSize = 14
-colorBtn.TextXAlignment = Enum.TextXAlignment.Left
-colorBtn.Text = "  Enemy color: Magenta"
-colorBtn.Parent = panel
-
-local cbGrad = styleButton(colorBtn)
-setButtonOn(cbGrad, true)
-
-local colorPresets = {
-    {name = "Magenta", color = Color3.fromRGB(255, 0, 255)},
-    {name = "Green", color = Color3.fromRGB(0, 255, 150)},
-    {name = "Yellow", color = Color3.fromRGB(255, 240, 0)},
-    {name = "Cyan", color = Color3.fromRGB(0, 220, 255)},
-    {name = "Orange", color = Color3.fromRGB(255, 140, 0)},
-}
-
-local colorIndex = 1
-
-colorBtn.MouseButton1Click:Connect(function()
-    if removed then return end
-
-    colorIndex = (colorIndex % #colorPresets) + 1
-
-    local preset = colorPresets[colorIndex]
-    CONFIG.HighlightColor = preset.color
-    colorBtn.Text = "  Enemy color: " .. preset.name
-
-    applyStateToAll()
-end)
-
-y = y + rowGap
-
-local removeBtn = Instance.new("TextButton")
-removeBtn.Size = UDim2.new(1, -16, 0, 42)
-removeBtn.Position = UDim2.new(0, 8, 0, y)
-removeBtn.BorderSizePixel = 0
-removeBtn.Font = Enum.Font.GothamBold
-removeBtn.TextSize = 15
-removeBtn.Text = "REMOVE EVERYTHING  (Delete)"
-removeBtn.Parent = panel
-
-local rbGrad = styleButton(removeBtn)
-
-rbGrad.Color = ColorSequence.new{
-    ColorSequenceKeypoint.new(0, Color3.fromRGB(220, 60, 70)),
-    ColorSequenceKeypoint.new(1, Color3.fromRGB(120, 25, 35)),
-}
-
--- =====================================================
--- MOUSE / CURSOR / EJECT (unified)
--- =====================================================
-local isOpen = false
-local savedCameraType = Camera.CameraType
-local prePanelMouseWasLocked = false
-
-local function setPanelVisible(visible)
-    if visible == isOpen then return end
-
-    if visible then
-        prePanelMouseWasLocked = (UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter)
-        savedCameraType = Camera.CameraType
-        Camera.CameraType = Enum.CameraType.Scriptable
-
-        pcall(function()
-            GuiService.MenuIsOpen = true
-        end)
-
-        UserInputService.MouseIconEnabled = false
-        UserInputService.MouseBehavior = Enum.MouseBehavior.Default
-    else
-        pcall(function()
-            GuiService.MenuIsOpen = false
-        end)
-
-        if prePanelMouseWasLocked then
-            UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
-        end
-
-        sliderDragging = false
-        panel.Draggable = true
-        Camera.CameraType = savedCameraType
-
-        if Camera.CameraType == Enum.CameraType.Scriptable then
-            Camera.CameraType = Enum.CameraType.Custom
-        end
-
-        local char = LocalPlayer.Character
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
-
-        if hum then
-            Camera.CameraSubject = hum
-        end
-    end
-
-    isOpen = visible
-    panel.Visible = visible
-end
-
+refreshPower()
+
+-- ═══════════════════════════════════════════════════════════
+-- STATS UPDATER
+-- ═══════════════════════════════════════════════════════════
+local statFrames, statLast = 0, os.clock()
 track(RunService.RenderStepped:Connect(function()
     if removed then return end
-    if gui.Enabled == false then gui.Enabled = true end
-
-    if UserInputService.MouseIconEnabled then
-        UserInputService.MouseIconEnabled = false
-    end
-
-    if isOpen and not GuiService.MenuIsOpen then
-        pcall(function()
-            GuiService.MenuIsOpen = true
-        end)
-    end
-
-    local mouseFree = isOpen or (UserInputService.MouseBehavior ~= Enum.MouseBehavior.LockCenter)
-
-    if mouseFree then
-        local pos = UserInputService:GetMouseLocation()
-        dot.Position = UDim2.fromOffset(pos.X, pos.Y)
-        dotStroke.Transparency = 0
-    else
-        dot.Position = UDim2.new(0.5, 0, 0.5, 0)
-        dotStroke.Transparency = 1
-    end
-
-    dot.Visible = CONFIG.CrosshairEnabled and state.Enabled
-end))
-
-local safetyDeadline = 0
-
-track(RunService.Heartbeat:Connect(function()
-    if removed then return end
-
-    if os.clock() < safetyDeadline and not isOpen then
-        local char = LocalPlayer.Character
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
-
-        if hum then
-            if hum.WalkSpeed == 0 then hum.WalkSpeed = 16 end
-            if hum.PlatformStand then hum.PlatformStand = false end
-        end
+    statFrames += 1
+    local now = os.clock()
+    if now - statLast >= 0.5 then
+        fpsLabel.Text = tostring(math.floor(statFrames / (now - statLast) + 0.5))
+        pingLabel.Text = math.floor(player:GetNetworkPing() * 1000 + 0.5) .. " ms"
+        local char = player.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        posLabel.Text = root
+            and (math.floor(root.Position.X + 0.5) .. ", " .. math.floor(root.Position.Z + 0.5)) or "--"
+        statFrames, statLast = 0, now
     end
 end))
 
--- =====================================================
--- EJECT (fully remove)
--- =====================================================
+-- ═══════════════════════════════════════════════════════════
+-- EJECT
+-- ═══════════════════════════════════════════════════════════
 local function fullyRemove()
     if removed then return end
     removed = true
-
-    local isGameplayContext
-
-    if isOpen then
-        isGameplayContext = prePanelMouseWasLocked
-    else
-        isGameplayContext = (UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter)
-    end
-
-    isOpen = false
-
-    pcall(function()
-        GuiService.MenuIsOpen = false
-    end)
-
-    if isGameplayContext then
-        UserInputService.MouseIconEnabled = false
-        UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
-    else
-        UserInputService.MouseIconEnabled = true
-    end
-
-    Camera.CameraType = Enum.CameraType.Custom
-
     setFogRemoved(false)
-
     Lighting.Ambient = savedLighting.Ambient
     Lighting.OutdoorAmbient = savedLighting.OutdoorAmbient
     Lighting.ExposureCompensation = savedLighting.ExposureCompensation
     Lighting.EnvironmentDiffuseScale = savedLighting.EnvironmentDiffuseScale
     Lighting.EnvironmentSpecularScale = savedLighting.EnvironmentSpecularScale
     Lighting.ClockTime = savedLighting.ClockTime
-
     for _, data in pairs(tracking) do
         if data.highlight then data.highlight:Destroy() end
         if data.billboard then data.billboard:Destroy() end
         if data.tracer then data.tracer:Destroy() end
     end
-
     tracking = {}
-
     for _, obj in ipairs(workspace:GetDescendants()) do
         if obj.Name == "VisualAidTag" or obj.Name == "VisualAidTracer" then
             obj:Destroy()
         end
     end
-
-    for _, conn in ipairs(connections) do
-        pcall(function()
-            conn:Disconnect()
-        end)
-    end
-
+    for _, conn in ipairs(connections) do pcall(function() conn:Disconnect() end) end
     connections = {}
-
-    gui:Destroy()
+    hudGui:Destroy()
     crosshairGui:Destroy()
-    ammoGui:Destroy()
-
-    print("[retard] Fully removed.")
+    print("[" .. MENU_NAME .. "] Fully removed.")
 end
+closeBtn.MouseButton1Click:Connect(fullyRemove)
 
+-- ═══════════════════════════════════════════════════════════
+-- UNSTICK
+-- ═══════════════════════════════════════════════════════════
 local function safeUnstick()
-    pcall(function()
-        GuiService.MenuIsOpen = false
-    end)
-
-    UserInputService.MouseBehavior = Enum.MouseBehavior.LockCenter
-    UserInputService.MouseIconEnabled = false
+    UIS.MouseBehavior = Enum.MouseBehavior.LockCenter
+    UIS.MouseIconEnabled = false
     Camera.CameraType = Enum.CameraType.Custom
-
-    local char = LocalPlayer.Character
+    local char = player.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
-
     if hum then
         if hum.WalkSpeed == 0 then hum.WalkSpeed = 16 end
         if hum.PlatformStand then hum.PlatformStand = false end
-
         local s = hum:GetState()
-
         if s == Enum.HumanoidStateType.Physics then
             hum:ChangeState(Enum.HumanoidStateType.GettingUp)
         end
-
         Camera.CameraSubject = hum
     end
 end
 
-track(UserInputService.InputBegan:Connect(function(input, processed)
+-- ═══════════════════════════════════════════════════════════
+-- KEYBINDS
+-- ═══════════════════════════════════════════════════════════
+track(UIS.InputBegan:Connect(function(input, processed)
     if removed then return end
     if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
-
     if input.KeyCode == CONFIG.MENU_KEY then
-        setPanelVisible(not isOpen)
-
-        if not isOpen then
-            safetyDeadline = os.clock() + 3
-        end
+        frame.Visible = not frame.Visible
     elseif input.KeyCode == CONFIG.REMOVE_KEY then
         fullyRemove()
     elseif input.KeyCode == CONFIG.UNSTICK_KEY then
@@ -1454,11 +901,10 @@ track(UserInputService.InputBegan:Connect(function(input, processed)
     end
 end))
 
-removeBtn.MouseButton1Click:Connect(fullyRemove)
-
+-- ═══════════════════════════════════════════════════════════
+-- INIT
+-- ═══════════════════════════════════════════════════════════
 setFogRemoved(state.FogRemoved)
 setBrightness(state.BrightnessOn)
 applyStateToAll()
-
--- CHANGE 5: Startup confirmation with actual elapsed load time
-print("[retard] Loaded in " .. string.format("%.2f", os.clock() - scriptStartTime) .. "s")
+print("[" .. MENU_NAME .. "] Loaded in " .. string.format("%.2f", os.clock()) .. "s")
